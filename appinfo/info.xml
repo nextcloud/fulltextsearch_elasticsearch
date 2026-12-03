@@ -7,10 +7,10 @@
 	  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
 	<id>fulltextsearch_elasticsearch</id>
 	<name>Full text search - Elasticsearch Platform</name>
-	<summary>Index using ElasticSearch</summary>
+	<summary>Index using Elasticsearch</summary>
 	<description><![CDATA[
 
-Extension to the _Full text search_ app to communicate with ElasticSearch.
+Extension to the _Full text search_ app to communicate with Elasticsearch.
 
 ]]>
 	</description>
