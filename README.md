@@ -16,6 +16,14 @@ It allows you to index your content into an Elasticsearch platform.
 - As of version 26.0.0 this app is only compatible with Elasticsearch 8
 
 
+## Audit log
+
+With the _Auditing / Logging_ app enabled, these actions are written to the audit log:
+
+| Operation | Logged when |
+|---|---|
+| `fulltextsearch_elasticsearch.settings.updated` | Admin settings are saved, in the admin interface or with `occ fulltextsearch_elasticsearch:configure`; only the names of the saved keys are logged, never the values |
+
 ### Documentation
 
 [Can be found on the Wiki](https://github.com/nextcloud/fulltextsearch_elasticsearch/wiki)
