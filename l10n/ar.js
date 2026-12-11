@@ -1,6 +1,8 @@
 OC.L10N.register(
     "fulltextsearch_elasticsearch",
     {
+    "Elasticsearch content extraction" : "استخراج المحتوى عبر Elasticsearch",
+    "Elasticsearch is not configured." : "لم يتم تكوين Elasticsearch.",
     "Full text search - Elasticsearch Platform" : "البحث النصي الكامل - منصة Elasticsearch",
     "Index using ElasticSearch" : "فهرسة بواسطة ElasticSearch",
     "Extension to the _Full text search_ app to communicate with ElasticSearch." : "تمديد للتطبيق Full text search للتواصل مع منصة البحث ElasticSearch.",
