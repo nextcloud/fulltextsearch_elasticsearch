@@ -27,7 +27,7 @@ use OCA\FullTextSearch_Elasticsearch\Vendor\Psr\Http\Message\ResponseInterface;
 final class CurlMultiHandler
 {
     use NonSerializableTrait;
-    private const KNOWN_CONSTRUCTOR_OPTIONS = ['handle_factory' => \true, 'max_host_connections' => \true, 'max_total_connections' => \true, 'multiplex' => \true, 'options' => \true, 'select_timeout' => \true, 'transport_sharing' => \true];
+    private const KNOWN_CONSTRUCTOR_OPTIONS = ['handle_factory' => \true, 'max_host_connections' => \true, 'max_idle_handles' => \true, 'max_total_connections' => \true, 'multiplex' => \true, 'options' => \true, 'select_timeout' => \true, 'transport_sharing' => \true];
     private const CONNECTION_CAP_OPTIONS = ['max_host_connections' => 'CURLMOPT_MAX_HOST_CONNECTIONS', 'max_total_connections' => 'CURLMOPT_MAX_TOTAL_CONNECTIONS'];
     /**
      * cURL options that isolate a transfer from foreign proxy tunnel
@@ -120,6 +120,8 @@ final class CurlMultiHandler
      * - select_timeout: Optional timeout (in seconds) to block before timing
      *   out while selecting curl handles. Defaults to 1 second.
      * - max_host_connections: Optional maximum concurrent connections per host.
+     * - max_idle_handles: Optional maximum number of idle cURL easy handles.
+     *   Zero disables retention; null or omission keeps the default of 50.
      * - max_total_connections: Optional maximum concurrent connections overall.
      * - multiplex: Optional Multiplexing::NONE to disallow multiplexing on
      *   this handler's multi handle. The eager, wait, and required modes are
@@ -182,13 +184,20 @@ final class CurlMultiHandler
                 $sharingMode = TransportSharing::HANDLER_PREFER;
             }
         }
+        $maxIdleHandles = $options['max_idle_handles'] ?? 50;
+        if (!\is_int($maxIdleHandles) || $maxIdleHandles < 0) {
+            throw new InvalidArgumentException('max_idle_handles must be a non-negative integer.');
+        }
         if (\array_key_exists('handle_factory', $options) && $options['handle_factory'] !== null) {
+            if (isset($options['max_idle_handles'])) {
+                throw new InvalidArgumentException('The "max_idle_handles" CurlMultiHandler option cannot be combined with a custom "handle_factory". Configure idle handle retention on the factory instead.');
+            }
             $this->shareHandleState = null;
             $this->factory = $options['handle_factory'];
             $this->ownsFactory = \false;
         } else {
             $this->shareHandleState = $sharingMode !== TransportSharing::NONE ? CurlShareHandleState::fromOption($transportSharing) : null;
-            $this->factory = $this->shareHandleState !== null ? new CurlFactory(50, $this->shareHandleState->mode, $this->shareHandleState) : new CurlFactory(50);
+            $this->factory = $this->shareHandleState !== null ? new CurlFactory($maxIdleHandles, $this->shareHandleState->mode, $this->shareHandleState) : new CurlFactory($maxIdleHandles);
             $this->ownsFactory = \true;
         }
     }
@@ -238,13 +247,17 @@ final class CurlMultiHandler
             // Waiting cannot drive native cURL while a callback has the
             // multi handle busy; fail the wait promptly instead of
             // self-deadlocking.
-            $stalled = $this->multiExecDepth > 0 ? $this->failNestedWait($id, $waitToken) : $this->executeUntil($id, $waitToken);
+            try {
+                $stalled = $this->multiExecDepth > 0 ? $this->failNestedWait($id, $waitToken) : $this->executeUntil($id, $waitToken);
+            } catch (\Throwable $e) {
+                throw $this->discardInterruptedRequest($id, $waitToken, $e);
+            }
             // Settling can be queued, and guzzlehttp/promises drains the
             // queue before deciding a wait function achieved nothing.
             P\Utils::queue()->run();
             // Never null: assigned below before any wait can invoke this.
             /** @var Promise<ResponseInterface, mixed> $promise */
-            if ($easy->deferredSettled || !P\Is::pending($promise)) {
+            if ($easy->deferredSettled || !P\State::isPending($promise)) {
                 return;
             }
             // Neither path guarantees the transfer settled, and returning
@@ -618,7 +631,7 @@ final class CurlMultiHandler
                         $this->addHandleToMulti($id, $entry['easy']);
                     } catch (\Throwable $e) {
                         $rejection = $this->discardPendingRequest($id, $entry, $e);
-                        if (P\Is::pending($entry['deferred'])) {
+                        if (P\State::isPending($entry['deferred'])) {
                             $entry['deferred']->reject($rejection);
                         }
                     }
@@ -704,7 +717,7 @@ final class CurlMultiHandler
             // If there are no transfers, then sleep for the next delay,
             // unless ready queue work could change what is pending.
             if (!$this->active && $this->delays && $queue->isEmpty()) {
-                \usleep($this->timeToNext());
+                Clock::sleep($this->timeToNext());
             }
             $this->tick();
         }
@@ -729,7 +742,7 @@ final class CurlMultiHandler
             // If the transfer is delayed, then sleep until it is due, unless
             // ready queue work could cancel or replace it first.
             if (!$this->active && isset($this->delays[$id]) && $queue->isEmpty()) {
-                \usleep($this->timeToNext());
+                Clock::sleep($this->timeToNext());
             }
             $this->tickFor($id, $waitToken);
         }
@@ -819,7 +832,7 @@ final class CurlMultiHandler
         $this->deferredAdds = [];
         foreach ($entries as $id => $entry) {
             $this->deferredCancels[$id] = ['easy' => $entry['easy'], 'attached' => !empty($entry['attached'])];
-            if ($explicit && P\Is::pending($entry['deferred'])) {
+            if ($explicit && P\State::isPending($entry['deferred'])) {
                 $this->captureFailure($failure, function () use ($entry): void {
                     $entry['deferred']->reject(new HandlerClosedException('The cURL multi handler was closed before the transfer completed.', $entry['easy']->request));
                 });
@@ -878,7 +891,7 @@ final class CurlMultiHandler
                     $this->removeHandleFromMulti($id, $easy->handle);
                 });
             }
-            if ($reject && P\Is::pending($entry['deferred'])) {
+            if ($reject && P\State::isPending($entry['deferred'])) {
                 $this->captureFailure($failure, function () use ($entry): void {
                     $entry['deferred']->reject(new HandlerClosedException('The cURL multi handler was closed before the transfer completed.', $entry['easy']->request));
                 });
@@ -1005,7 +1018,7 @@ final class CurlMultiHandler
                 // throw. User code may have settled it directly; a settled
                 // promise must not abort the rest of the snapshot.
                 $rejection = $this->discardPendingRequest($id, $entry, $e);
-                if (P\Is::pending($entry['deferred'])) {
+                if (P\State::isPending($entry['deferred'])) {
                     $entry['deferred']->reject($rejection);
                 }
             }
@@ -1037,6 +1050,18 @@ final class CurlMultiHandler
         }
         $entry['deferred']->reject($failure);
         return $stalled;
+    }
+    /**
+     * Cancels a request whose wait threw, since that rejects its promise.
+     */
+    private function discardInterruptedRequest(int $id, object $waitToken, \Throwable $failure): \Throwable
+    {
+        try {
+            $this->cancel($id, $waitToken);
+        } catch (\Throwable $e) {
+            // Preserve the original failure.
+        }
+        return $failure;
     }
     private function disposeEasyHandle(
         #[\SensitiveParameter]
@@ -1130,7 +1155,7 @@ final class CurlMultiHandler
         if ($displaced !== null) {
             // Never silently discard a tracked entry; settle it first.
             unset($this->handles[$id], $this->delays[$id], $this->deferredAdds[$id]);
-            if (P\Is::pending($displaced['deferred'])) {
+            if (P\State::isPending($displaced['deferred'])) {
                 $message = \sprintf('cURL multi handler transfer %d was displaced by another request that reused its native cURL handle ID.', $id);
                 $response = $displaced['easy']->response;
                 $failure = $response !== null ? new ResponseException($message, $displaced['easy']->request, $response) : new RequestException($message, $displaced['easy']->request);
@@ -1250,13 +1275,13 @@ final class CurlMultiHandler
                 try {
                     $result = CurlFactory::finish($this, $entry['easy'], $this->factory);
                 } catch (\Throwable $e) {
-                    if (P\Is::pending($entry['deferred'])) {
+                    if (P\State::isPending($entry['deferred'])) {
                         $entry['easy']->deferredSettled = \true;
                         $entry['deferred']->reject($e);
                     }
                     continue;
                 }
-                if (P\Is::pending($entry['deferred'])) {
+                if (P\State::isPending($entry['deferred'])) {
                     $entry['easy']->deferredSettled = \true;
                     $entry['deferred']->resolve($result);
                 }
