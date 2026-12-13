@@ -25,7 +25,6 @@ use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Psr7\LazyOpenStream;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\RequestOptions;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\TransferStats;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\TransportSharing;
-use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Utils;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Psr\Http\Message\RequestInterface;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Psr\Http\Message\ResponseInterface;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Psr\Http\Message\StreamFactoryInterface;
@@ -91,8 +90,12 @@ final class CurlFactory implements CurlFactoryInterface
         95 => \true,
     ];
     private const CURL_RESPONSE_TRANSFER_ERRORS = [
+        8 => \true,
+        // CURLE_WEIRD_SERVER_REPLY
         18 => \true,
         // CURLE_PARTIAL_FILE
+        23 => \true,
+        // CURLE_WRITE_ERROR from libcurl's content decoders
         61 => \true,
     ];
     private const CURL_CONNECT_TIMEOUT_ERRORS = ['Connection timed out', 'Connection timeout', 'Connection time-out', 'Resolving timed out', 'name lookup timed out', 'Proxy CONNECT aborted due to timeout', 'SSL connection timeout'];
@@ -216,6 +219,9 @@ final class CurlFactory implements CurlFactoryInterface
     {
         $this->assertOpen();
         self::validateRequestUriScheme($request);
+        if (\strpbrk($request->getMethod(), "\r\n") !== \false) {
+            throw new RequestException('HTTP method must not contain a carriage return or line feed.', $request);
+        }
         $protocolVersion = $request->getProtocolVersion();
         if ('' === $protocolVersion) {
             throw new RequestException('HTTP protocol version must not be empty.', $request);
@@ -475,6 +481,20 @@ final class CurlFactory implements CurlFactoryInterface
         $scheme = ProxyOptions::proxyScheme($selectedProxy);
         if (!\in_array($scheme, ['http', 'https', 'socks4', 'socks4a', 'socks5', 'socks5h'], \true)) {
             throw new InvalidArgumentException(\sprintf('The "%s" proxy scheme is not supported by the cURL handler.', Psr7\DiagnosticValue::escape($scheme)));
+        }
+        // libcurl 7.76.0-8.17.0 skips a proxy with undecodable credentials.
+        if (\preg_match('/%[01][0-9A-Fa-f]/', \substr($selectedProxy, 0, (int) \strrpos($selectedProxy, '@'))) !== 0) {
+            throw new InvalidArgumentException('Proxy credentials must not contain percent-encoded control characters.');
+        }
+        // libcurl before 7.65.0 reads the proxy host after the first '@'.
+        if (\substr_count($selectedProxy, '@') > 1) {
+            throw new InvalidArgumentException('Invalid proxy URL.');
+        }
+        $authority = \explode('://', $selectedProxy, 2)[1] ?? $selectedProxy;
+        $host = \explode('@', $authority, 2)[1] ?? $authority;
+        // libcurl 7.47.0-7.51.0 skips a proxy with a host of '.'.
+        if (\preg_match('#^\.(?:[:/]|$)#D', $host) !== 0) {
+            throw new InvalidArgumentException('Invalid proxy URL.');
         }
         if ($scheme === 'https' && !CurlVersion::supportsHttpsProxy()) {
             throw new RequestException('HTTPS proxies are not supported by the installed libcurl; libcurl 7.54.0 or newer built with HTTPS-proxy support is required.', $request);
@@ -1086,7 +1106,7 @@ final class CurlFactory implements CurlFactoryInterface
         $sanitizedError = self::sanitizeCurlError($ctx['error'] ?? '', $uri, $easy->effectiveProxy);
         $message = \sprintf('cURL error %s: %s (%s)', $ctx['errno'], $sanitizedError, 'see https://curl.se/libcurl/c/libcurl-errors.html');
         if ('' !== $sanitizedError) {
-            $safeUri = Psr7\Utils::redactUriForMessage($uri);
+            $safeUri = Psr7\UriRedactor::redactUriForMessage($uri);
             if ($safeUri !== '' && \false === \strpos($sanitizedError, $safeUri)) {
                 $message .= \sprintf(' for %s', $safeUri);
             }
@@ -1178,7 +1198,7 @@ final class CurlFactory implements CurlFactoryInterface
         if ($proxy === null || $proxy === '') {
             return $error;
         }
-        return Psr7\Utils::redactUserInfoInString($error, $proxy);
+        return Psr7\UriRedactor::redactUserInfoInString($error, $proxy);
     }
     /**
      * @param array<int|string, mixed> $conf
@@ -1681,7 +1701,7 @@ final class CurlFactory implements CurlFactoryInterface
     ): array
     {
         $uri = $easy->request->getUri();
-        $protocols = Utils::normalizeProtocols($easy->options['protocols'] ?? ['http', 'https']);
+        $protocols = Protocols::normalize($easy->options['protocols'] ?? ['http', 'https']);
         $scheme = $uri->getScheme();
         if (!\in_array($scheme, $protocols, \true)) {
             throw new RequestException(\sprintf('The scheme "%s" is not allowed by the protocols request option.', Psr7\DiagnosticValue::escape($scheme)), $easy->request);
@@ -1958,6 +1978,9 @@ final class CurlFactory implements CurlFactoryInterface
             }
             foreach ($values as $value) {
                 $value = (string) $value;
+                if (\strpos("{$name}{$value}", "\x00") !== \false) {
+                    throw new RequestException('Request header fields must not contain a NUL byte.', $easy->request);
+                }
                 if ($value === '') {
                     // cURL requires a special format for empty headers.
                     // See https://github.com/guzzle/guzzle/issues/1882 for more details.
@@ -2243,7 +2266,7 @@ final class CurlFactory implements CurlFactoryInterface
             }
         }
         if (!empty($options['debug'])) {
-            $conf[\CURLOPT_STDERR] = Utils::debugResource($options['debug']);
+            $conf[\CURLOPT_STDERR] = DebugResource::from($options['debug']);
             $conf[\CURLOPT_VERBOSE] = \true;
         }
     }
