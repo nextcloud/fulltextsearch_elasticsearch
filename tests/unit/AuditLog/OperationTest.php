@@ -14,27 +14,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Test\TestCase;
 
 class OperationTest extends TestCase {
-	public static function operations(): array {
+	public static function dataOperations(): array {
 		return array_map(static fn (Operation $operation): array => [$operation], Operation::cases());
 	}
 
-	#[DataProvider('operations')]
-	public function testOperationIdMatchesFormat(Operation $operation): void {
-		$this->assertMatchesRegularExpression('/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/', $operation->value);
-	}
-
-	public function testEventCarriesMessageParametersAndOperation(): void {
-		$event = Operation::SettingsUpdated->event('Settings changed: %s', ['keys' => 'elastic_host']);
-
-		$this->assertSame('Settings changed: %s', $event->getLogMessage());
-		$this->assertSame(['keys' => 'elastic_host'], $event->getParameters());
-		$this->assertFalse($event->getObfuscateParameters());
-		$this->assertSame('fulltextsearch_elasticsearch.settings.updated', $event->getOperation());
-	}
-
-	public function testNullParameterBecomesEmptyString(): void {
-		$event = Operation::SettingsUpdated->event('Settings changed: %s', ['keys' => null]);
-
-		$this->assertSame(['keys' => ''], $event->getParameters());
+	#[DataProvider('dataOperations')]
+	public function testOperationFormat(Operation $operation): void {
+		$this->assertMatchesRegularExpression('/^fulltextsearch_elasticsearch\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/', $operation->value);
+		$this->assertNotSame('', $operation->description());
 	}
 }

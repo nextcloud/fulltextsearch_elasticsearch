@@ -9,11 +9,11 @@ declare(strict_types=1);
 
 namespace OCA\FullTextSearch_Elasticsearch\Service;
 
+use OCA\FullTextSearch_Elasticsearch\AuditLog\AuditLogger;
 use OCA\FullTextSearch_Elasticsearch\AuditLog\Operation;
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\ConfigurationException;
 use OCP\AppFramework\Services\IAppConfig;
-use OCP\EventDispatcher\IEventDispatcher;
 
 /**
  * Class ConfigService
@@ -23,7 +23,7 @@ use OCP\EventDispatcher\IEventDispatcher;
 class ConfigService {
 	public function __construct(
 		private readonly IAppConfig $appConfig,
-		private readonly IEventDispatcher $eventDispatcher,
+		private readonly AuditLogger $auditLogger,
 	) {
 	}
 
@@ -67,10 +67,11 @@ class ConfigService {
 		}
 
 		if ($saved !== []) {
-			$this->eventDispatcher->dispatchTyped(Operation::SettingsUpdated->event(
+			$this->auditLogger->log(
+				Operation::SettingsUpdated,
 				'Elasticsearch platform settings were changed: %s',
 				['keys' => implode(', ', $saved)],
-			));
+			);
 		}
 	}
 
