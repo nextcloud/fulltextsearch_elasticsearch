@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace OCA\FullTextSearch_Elasticsearch\Service;
 
+use OCA\FullTextSearch_Elasticsearch\AuditLog\AuditLogger;
+use OCA\FullTextSearch_Elasticsearch\AuditLog\Operation;
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\ConfigurationException;
 use OCP\AppFramework\Services\IAppConfig;
@@ -21,6 +23,7 @@ use OCP\AppFramework\Services\IAppConfig;
 class ConfigService {
 	public function __construct(
 		private readonly IAppConfig $appConfig,
+		private readonly AuditLogger $auditLogger,
 	) {
 	}
 
@@ -39,6 +42,7 @@ class ConfigService {
 	}
 
 	public function setConfig(array $save): void {
+		$saved = [];
 		foreach (array_keys($save) as $k) {
 			switch ($k) {
 				case ConfigLexicon::FIELDS_LIMIT:
@@ -55,7 +59,19 @@ class ConfigService {
 				case ConfigLexicon::ALLOW_SELF_SIGNED_CERT:
 					$this->appConfig->setAppValueBool($k, $save[$k]);
 					break;
+
+				default:
+					continue 2;
 			}
+			$saved[] = $k;
+		}
+
+		if ($saved !== []) {
+			$this->auditLogger->log(
+				Operation::SettingsUpdated,
+				'Elasticsearch platform settings were changed: %s',
+				['keys' => implode(', ', $saved)],
+			);
 		}
 	}
 
