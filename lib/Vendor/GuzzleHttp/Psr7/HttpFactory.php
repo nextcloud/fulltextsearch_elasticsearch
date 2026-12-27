@@ -64,6 +64,12 @@ final class HttpFactory implements RequestFactoryInterface, ResponseFactoryInter
                 throw new \InvalidArgumentException('Cannot determine HTTP method');
             }
         }
+        if (is_string($uri)) {
+            // A peer must not be able to raise the URI deprecations.
+            $uri = (new ErrorScope(\E_USER_DEPRECATED))->run(static function () use ($uri): Uri {
+                return new Uri($uri);
+            });
+        }
         return new ServerRequest($method, $uri, [], null, '1.1', $serverParams);
     }
     public function createResponse(int $code = 200, string $reasonPhrase = ''): ResponseInterface

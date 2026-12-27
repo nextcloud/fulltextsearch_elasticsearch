@@ -20,7 +20,7 @@ final class UriDiagnostic
         UriInterface $uri
     ): string
     {
-        $message = Psr7\Utils::redactUserInfoInString($message, (string) $uri);
+        $message = Psr7\UriRedactor::redactUserInfoInString($message, (string) $uri);
         $query = $uri->getQuery();
         if ($query !== '') {
             $message = \str_replace('?' . $query, '', $message);

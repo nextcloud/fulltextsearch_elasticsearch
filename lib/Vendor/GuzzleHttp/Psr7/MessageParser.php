@@ -169,14 +169,14 @@ final class MessageParser
         }
         self::getHostFromHeaders($data['headers']);
         if (str_starts_with($matches['target'], '/')) {
-            return new Request($matches['method'], self::parseRequestUri($matches['target'], $data['headers']), $data['headers'], $data['body'], $matches['version']);
+            return new Request($matches['method'], self::createUri(self::parseRequestUri($matches['target'], $data['headers'])), $data['headers'], $data['body'], $matches['version']);
         }
         $absoluteFormUri = self::parseAbsoluteFormRequestTarget($matches['target']);
         if ($absoluteFormUri !== null) {
             return (new Request($matches['method'], $absoluteFormUri, $data['headers'], $data['body'], $matches['version']))->withRequestTarget($matches['target']);
         }
         if (Rfc9112::isAsteriskFormRequestTarget($matches['method'], $matches['target'])) {
-            return (new Request($matches['method'], self::parseRequestAuthorityUri($data['headers']), $data['headers'], $data['body'], $matches['version']))->withRequestTarget($matches['target']);
+            return (new Request($matches['method'], self::createUri(self::parseRequestAuthorityUri($data['headers'])), $data['headers'], $data['body'], $matches['version']))->withRequestTarget($matches['target']);
         }
         $connectUri = self::parseConnectAuthorityFormRequestTarget($matches['method'], $matches['target']);
         if ($connectUri !== null) {
@@ -198,7 +198,7 @@ final class MessageParser
             return null;
         }
         try {
-            $uri = new Uri($target);
+            $uri = self::createUri($target);
         } catch (\InvalidArgumentException $e) {
             return null;
         }
@@ -226,10 +226,17 @@ final class MessageParser
             return null;
         }
         try {
-            return new Uri('//' . self::composeAuthority($host, $port));
+            return self::createUri('//' . self::composeAuthority($host, $port));
         } catch (\InvalidArgumentException $e) {
             return null;
         }
+    }
+    private static function createUri(string $uri): Uri
+    {
+        // A peer must not be able to raise the host deprecation.
+        return (new ErrorScope(\E_USER_DEPRECATED))->run(static function () use ($uri): Uri {
+            return new Uri($uri);
+        });
     }
     public static function parseResponse(string $message): ResponseInterface
     {

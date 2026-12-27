@@ -197,10 +197,24 @@ final class ServerRequestGlobalsFactory
             return null;
         }
         try {
-            return $uri->withHost($host);
+            return self::withoutHostDeprecation(static function () use ($uri, $host): UriInterface {
+                return $uri->withHost($host);
+            });
         } catch (InvalidArgumentException $e) {
             return null;
         }
+    }
+    /**
+     * @template T
+     *
+     * @param callable(): T $operation
+     *
+     * @return T
+     */
+    private static function withoutHostDeprecation(callable $operation)
+    {
+        // A peer must not be able to raise the host deprecation.
+        return (new ErrorScope(\E_USER_DEPRECATED))->run($operation);
     }
     /**
      * @param array<array-key, mixed> $server
@@ -270,8 +284,10 @@ final class ServerRequestGlobalsFactory
             $connectAuthority = self::parseConnectAuthorityFormRequestTarget($method, $requestUri);
             if ($connectAuthority !== null) {
                 [$host, $port] = $connectAuthority;
-                $uri = self::getUriWithSchemeFromServer($server);
-                return [$uri->withHost($host)->withPort($port)->withPath('')->withQuery(''), $requestUri];
+                $uri = self::withoutHostDeprecation(static function () use ($server, $host): UriInterface {
+                    return self::getUriWithSchemeFromServer($server)->withHost($host);
+                });
+                return [$uri->withPort($port)->withPath('')->withQuery(''), $requestUri];
             }
             $absoluteForm = self::getAbsoluteFormUriAndRequestTarget($requestUri, $queryString);
             if ($absoluteForm !== null) {
@@ -310,7 +326,9 @@ final class ServerRequestGlobalsFactory
             return null;
         }
         try {
-            $targetUri = (new Uri($requestUri))->withFragment('');
+            $targetUri = self::withoutHostDeprecation(static function () use ($requestUri): UriInterface {
+                return new Uri($requestUri);
+            })->withFragment('');
         } catch (InvalidArgumentException $e) {
             return null;
         }

@@ -176,12 +176,13 @@ class RedirectMiddleware
         if (!$uriFactory instanceof UriFactoryInterface) {
             throw new InvalidArgumentException(\sprintf('%s must be an instance of %s', RequestOptions::URI_FACTORY, UriFactoryInterface::class));
         }
-        $uri = self::redirectUri($uriFactory, $request, $response, $protocols);
-        $idnOptions = Idn::normalizeConversionOption($options['idn_conversion'] ?? null);
-        if ($idnOptions !== null) {
-            $uri = Idn::convertUri($uri, $idnOptions);
-        }
-        $modify['uri'] = $uri;
+        // A server must not be able to raise the psr7 host deprecation.
+        $scope = new Psr7\ErrorScope(\E_USER_DEPRECATED);
+        $modify['uri'] = $scope->run(static function () use ($uriFactory, $request, $response, $protocols, $options): UriInterface {
+            $uri = self::redirectUri($uriFactory, $request, $response, $protocols);
+            $idnOptions = Idn::normalizeConversionOption($options['idn_conversion'] ?? null);
+            return $idnOptions === null ? $uri : Idn::convertUri($uri, $idnOptions);
+        });
         // The body only needs to be rewound when the next request reuses it.
         if (!isset($modify['body'])) {
             try {
@@ -208,7 +209,9 @@ class RedirectMiddleware
             $modify['remove_headers'][] = 'Authorization';
             $modify['remove_headers'][] = 'Cookie';
         }
-        return Psr7\Utils::modifyRequest($request, $modify);
+        return $scope->run(static function () use ($request, $modify): RequestInterface {
+            return Psr7\Utils::modifyRequest($request, $modify);
+        });
     }
     private static function isRedirectStatusCode(int $statusCode): bool
     {
@@ -264,11 +267,11 @@ class RedirectMiddleware
                 $resolvedUri = $uriFactory->createUri((string) $resolvedUri);
             }
         } catch (\InvalidArgumentException $e) {
-            throw new BadResponseException(\sprintf('Redirect URI, %s, is invalid.', Psr7\Utils::redactUriStringForMessage($location)), $request, $response, $e);
+            throw new BadResponseException(\sprintf('Redirect URI, %s, is invalid.', Psr7\UriRedactor::redactUriStringForMessage($location)), $request, $response, $e);
         }
         // Ensure that the redirect URI is allowed based on the protocols.
         if (!\in_array($resolvedUri->getScheme(), $protocols, \true)) {
-            throw new BadResponseException(\sprintf('Redirect URI, %s, does not use one of the allowed redirect protocols: %s', Psr7\Utils::redactUriForMessage($resolvedUri), \implode(', ', $protocols)), $request, $response);
+            throw new BadResponseException(\sprintf('Redirect URI, %s, does not use one of the allowed redirect protocols: %s', Psr7\UriRedactor::redactUriForMessage($resolvedUri), \implode(', ', $protocols)), $request, $response);
         }
         return $resolvedUri;
     }
