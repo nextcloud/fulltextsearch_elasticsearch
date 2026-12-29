@@ -1,5 +1,5 @@
 { "translations": {
-    "Elasticsearch content extraction" : "Elasticsearch-innehållsextrahering",
+    "Elasticsearch content extraction" : "Textextrahering i Elasticsearch",
     "Elasticsearch is not configured." : "Elasticsearch är inte konfigurerat.",
     "_%n document needs to be indexed again to be searchable by its content. Run \"%s\"._::_%n documents need to be indexed again to be searchable by their content. Run \"%s\"._" : ["%n dokument måste indexeras igen för att innehållet ska bli sökbart. Kör \"%s\".","%n dokument måste indexeras igen för att innehållet ska bli sökbart. Kör \"%s\"."],
     "Could not check the ingest pipeline on Elasticsearch: %s" : "Det gick inte att kontrollera Elasticsearch-inläsningspipelinen: %s",
@@ -11,7 +11,7 @@
     "Extension to the _Full text search_ app to communicate with ElasticSearch." : "Tillägg till appen _Fulltextsökning_ för kommunikation med Elasticsearch.",
     "Elastic Search" : "Elasticsearch",
     "Address of the Servlet" : "Servletens adress",
-    "Include your credential in case authentication is required." : "Ange autentiseringsuppgifter om autentisering krävs.",
+    "Include your credential in case authentication is required." : "Ange dina inloggningsuppgifter om autentisering krävs.",
     "Index" : "Index",
     "Name of your index." : "Indexets namn.",
     "[Advanced] Analyzer tokenizer" : "[Avancerat] Tokeniserare för analysatorn",
