@@ -147,40 +147,43 @@ class CookieJar implements CookieJarInterface
             return \false;
         }
         $maxAge = $cookie->getMaxAge();
-        if ($maxAge !== null && $maxAge <= 0) {
+        if ($maxAge !== null && $maxAge <= 0 || $cookie->isExpired()) {
             if ($cookie->getDomain() !== null) {
                 $this->removeCookie($cookie);
             }
             return \false;
         }
         // Resolve conflicts with previously set cookies
+        $replaced = \false;
         foreach ($this->cookies as $i => $c) {
             // Two cookies are identical, when their path, and domain are
             // identical.
             if ($c->getPath() !== $cookie->getPath() || $c->getDomain() !== $cookie->getDomain() || $c->getHostOnly() !== $cookie->getHostOnly() || $c->getName() !== $cookie->getName()) {
                 continue;
             }
-            // The previously set cookie is a discard cookie and this one is
-            // not so allow the new cookie to be set
-            if (!$cookie->getDiscard() && $c->getDiscard()) {
+            // An expired cookie is gone, so it must not lend its position
+            if ($c->isExpired()) {
                 unset($this->cookies[$i]);
                 continue;
             }
-            // If the new cookie's expiration is further into the future, then
-            // replace the old cookie
-            if ($cookie->getExpires() > $c->getExpires()) {
+            // A stored cookie can be mutated into a duplicate, so drop later matches
+            if ($replaced) {
                 unset($this->cookies[$i]);
                 continue;
             }
-            // If the value has changed, we better change it
-            if ($cookie->getValue() !== $c->getValue()) {
-                unset($this->cookies[$i]);
+            // Replace the old cookie in place when its value, expiry or flags
+            // changed, so it keeps its position among the other cookies
+            if ($cookie->getValue() !== $c->getValue() || $cookie->getExpires() !== $c->getExpires() || $cookie->getDiscard() !== $c->getDiscard() || $cookie->getSecure() !== $c->getSecure() || $cookie->getHttpOnly() !== $c->getHttpOnly()) {
+                $this->cookies[$i] = $cookie;
+                $replaced = \true;
                 continue;
             }
             // The cookie exists, so no need to continue
             return \false;
         }
-        $this->cookies[] = $cookie;
+        if (!$replaced) {
+            $this->cookies[] = $cookie;
+        }
         return \true;
     }
     public function count(): int
@@ -311,6 +314,7 @@ class CookieJar implements CookieJarInterface
     ): RequestInterface
     {
         $values = [];
+        $count = 0;
         $headerLength = 8;
         $uri = $request->getUri();
         $scheme = $uri->getScheme();
@@ -325,14 +329,17 @@ class CookieJar implements CookieJarInterface
                 if ($headerLength + $separatorLength + $valueLength > self::MAX_COOKIE_HEADER_LENGTH) {
                     break;
                 }
-                $values[] = $name . '=' . $value;
+                $values[\strlen($cookie->getPath())][] = $name . '=' . $value;
                 $headerLength += $separatorLength + $valueLength;
-                if (\count($values) === self::MAX_REQUEST_COOKIES) {
+                if (++$count === self::MAX_REQUEST_COOKIES) {
                     break;
                 }
             }
         }
-        return $values ? $request->withHeader('Cookie', \implode('; ', $values)) : $request;
+        // Longer paths first, then creation order, as in RFC 6265 section 5.4,
+        // sorted after the limits so later cookies cannot crowd out older ones
+        \krsort($values);
+        return $values ? $request->withHeader('Cookie', \implode('; ', \array_merge(...$values))) : $request;
     }
     /**
      * If a cookie already exists and the server asks to set it again with a

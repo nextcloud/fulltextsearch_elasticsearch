@@ -8,6 +8,9 @@ use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\CurlHandler;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\CurlMultiHandler;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\CurlShareHandleState;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\CurlVersion;
+use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\DebugResource;
+use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\HeaderProcessor;
+use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\Protocols;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\Proxy;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\StreamHandler;
 use OCA\FullTextSearch_Elasticsearch\Vendor\GuzzleHttp\Handler\StreamTlsSessionCache;
@@ -16,6 +19,10 @@ use OCA\FullTextSearch_Elasticsearch\Vendor\Psr\Http\Message\RequestInterface;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Psr\Http\Message\ResponseInterface;
 final class Utils
 {
+    /**
+     * @var (callable(array<string, mixed>, callable(): callable): callable)|null
+     */
+    private static $defaultHandlerFactory;
     private function __construct()
     {
     }
@@ -24,15 +31,14 @@ final class Utils
      *
      * @param iterable $lines Header lines array of strings in the following
      *                        format: "Name: Value"
+     *
+     * @deprecated Utils::headersFromLines() will be removed in
+     *             guzzlehttp/guzzle:9.0.
      */
     public static function headersFromLines(iterable $lines): array
     {
-        $headers = [];
-        foreach ($lines as $line) {
-            $parts = \explode(':', $line, 2);
-            $headers[\trim($parts[0], " \n\r\t\x00\v")][] = isset($parts[1]) ? \trim($parts[1], " \n\r\t\x00\v") : null;
-        }
-        return $headers;
+        \OCA\FullTextSearch_Elasticsearch\Vendor\trigger_deprecation('guzzlehttp/guzzle', '8.5', '%s() is deprecated and will be removed in 9.0.', __METHOD__);
+        return HeaderProcessor::headersFromLines($lines);
     }
     /**
      * Returns a debug stream based on the provided variable.
@@ -40,23 +46,42 @@ final class Utils
      * @param mixed $value Optional value
      *
      * @return resource
+     *
+     * @deprecated Utils::debugResource() will be removed in
+     *             guzzlehttp/guzzle:9.0.
      */
     public static function debugResource($value = null)
     {
-        if (\is_resource($value)) {
-            return $value;
-        }
-        if (\defined('STDOUT')) {
-            return \STDOUT;
-        }
-        return Psr7\Utils::tryFopen('php://output', 'w');
+        \OCA\FullTextSearch_Elasticsearch\Vendor\trigger_deprecation('guzzlehttp/guzzle', '8.5', '%s() is deprecated and will be removed in 9.0.', __METHOD__);
+        return DebugResource::from($value);
+    }
+    /**
+     * Sets a factory that creates the default handler in place of the built-in
+     * selection.
+     *
+     * The factory receives the handler options and a callable that returns the
+     * handler Guzzle would have chosen. It is consulted each time a default
+     * handler is chosen, after the handler options have been checked for type
+     * and value. Passing null restores the built-in selection.
+     *
+     * The factory is process-wide, so set it from application bootstrap code,
+     * not from a library.
+     *
+     * @param (callable(array<string, mixed>, callable(): callable): callable)|null $factory
+     */
+    public static function setDefaultHandlerFactory(?callable $factory): void
+    {
+        self::$defaultHandlerFactory = $factory;
     }
     /**
      * Chooses and creates a default handler to use based on the environment.
      *
      * The returned handler is not wrapped by any default middlewares.
      *
-     * @param array{transport_sharing?: mixed, max_host_connections?: mixed, max_total_connections?: mixed, multiplex?: mixed} $handlerOptions Handler constructor options.
+     * A factory set with setDefaultHandlerFactory() creates the handler in
+     * place of the built-in selection.
+     *
+     * @param array{transport_sharing?: mixed, max_host_connections?: mixed, max_idle_handles?: mixed, max_total_connections?: mixed, multiplex?: mixed} $handlerOptions Handler constructor options.
      *
      * @return callable(RequestInterface, array<array-key, mixed>): PromiseInterface<ResponseInterface, mixed> Returns the best handler for the given system.
      *
@@ -67,6 +92,24 @@ final class Utils
         $sharingMode = CurlShareHandleState::normalizeMode($handlerOptions['transport_sharing'] ?? null, 'transport_sharing');
         $sharingRequired = self::isTransportSharingRequired($sharingMode);
         $connectionCapsRequired = self::hasConnectionCapOptions($handlerOptions);
+        $maxIdleHandles = $handlerOptions['max_idle_handles'] ?? null;
+        if ($maxIdleHandles !== null && (!\is_int($maxIdleHandles) || $maxIdleHandles < 0)) {
+            throw new InvalidArgumentException('max_idle_handles must be a non-negative integer.');
+        }
+        if (self::$defaultHandlerFactory === null) {
+            return self::chooseBuiltInHandler($sharingMode, $sharingRequired, $connectionCapsRequired, $handlerOptions);
+        }
+        return (self::$defaultHandlerFactory)($handlerOptions, static function () use ($sharingMode, $sharingRequired, $connectionCapsRequired, $handlerOptions): callable {
+            return self::chooseBuiltInHandler($sharingMode, $sharingRequired, $connectionCapsRequired, $handlerOptions);
+        });
+    }
+    /**
+     * @param array{max_host_connections?: mixed, max_idle_handles?: mixed, max_total_connections?: mixed, multiplex?: mixed} $handlerOptions
+     *
+     * @return callable(RequestInterface, array<array-key, mixed>): PromiseInterface<ResponseInterface, mixed>
+     */
+    private static function chooseBuiltInHandler(string $sharingMode, bool $sharingRequired, bool $connectionCapsRequired, array $handlerOptions): callable
+    {
         $sharedPoolCapsSupported = CurlVersion::supportsSharedPoolConnectionCaps();
         if ($connectionCapsRequired && !$sharedPoolCapsSupported && $sharingMode === TransportSharing::PERSISTENT_REQUIRE) {
             throw new InvalidArgumentException(\sprintf('The "max_host_connections" and "max_total_connections" options cannot be combined with required persistent transport sharing because applying connection caps to shared connection pools requires libcurl %s or higher.', CurlVersion::SHARED_POOL_CONNECTION_CAP_VERSION));
@@ -114,7 +157,7 @@ final class Utils
         return self::connectionCapOptions($handlerOptions) !== [];
     }
     /**
-     * @param array{max_host_connections?: mixed, max_total_connections?: mixed, multiplex?: mixed} $handlerOptions
+     * @param array{max_host_connections?: mixed, max_idle_handles?: mixed, max_total_connections?: mixed, multiplex?: mixed} $handlerOptions
      *
      * @return (callable(RequestInterface, array<array-key, mixed>): PromiseInterface<ResponseInterface, mixed>)|null
      */
@@ -134,6 +177,9 @@ final class Utils
             return null;
         }
         $curlHandlerOptions = self::createCurlHandlerOptions($sharingMode);
+        if (isset($handlerOptions['max_idle_handles'])) {
+            $curlHandlerOptions['max_idle_handles'] = $handlerOptions['max_idle_handles'];
+        }
         $curlMultiHandlerOptions = $curlHandlerOptions + $connectionCapOptions;
         if (($handlerOptions['multiplex'] ?? null) === Multiplexing::NONE) {
             // Forwarded to the CurlMultiHandler only: CurlHandler and
@@ -202,22 +248,27 @@ final class Utils
     }
     /**
      * Get the default User-Agent string to use with Guzzle.
+     *
+     * @deprecated Utils::defaultUserAgent() will be removed in
+     *             guzzlehttp/guzzle:9.0. Use ClientInterface::MAJOR_VERSION
+     *             to build the string instead.
      */
     public static function defaultUserAgent(): string
     {
+        \OCA\FullTextSearch_Elasticsearch\Vendor\trigger_deprecation('guzzlehttp/guzzle', '8.5', '%s() is deprecated and will be removed in 9.0. Use %s::MAJOR_VERSION to build the string instead.', __METHOD__, ClientInterface::class);
         return sprintf('GuzzleHttp/%d', ClientInterface::MAJOR_VERSION);
     }
     /**
      * Creates an associative array of lowercase header names to the actual
      * header casing.
+     *
+     * @deprecated Utils::normalizeHeaderKeys() will be removed in
+     *             guzzlehttp/guzzle:9.0.
      */
     public static function normalizeHeaderKeys(array $headers): array
     {
-        $result = [];
-        foreach (\array_keys($headers) as $key) {
-            $result[Psr7\Utils::asciiToLower((string) $key)] = $key;
-        }
-        return $result;
+        \OCA\FullTextSearch_Elasticsearch\Vendor\trigger_deprecation('guzzlehttp/guzzle', '8.5', '%s() is deprecated and will be removed in 9.0.', __METHOD__);
+        return HeaderProcessor::normalizeHeaderKeys($headers);
     }
     /**
      * @param mixed $protocols
@@ -225,22 +276,13 @@ final class Utils
      * @return string[]
      *
      * @throws InvalidArgumentException
+     *
+     * @deprecated Utils::normalizeProtocols() will be removed in
+     *             guzzlehttp/guzzle:9.0.
      */
     public static function normalizeProtocols($protocols): array
     {
-        if (!\is_array($protocols) || $protocols === []) {
-            throw new InvalidArgumentException('protocols must be a non-empty array of "http" and/or "https"');
-        }
-        $normalized = [];
-        foreach ($protocols as $protocol) {
-            if (!\is_string($protocol)) {
-                throw new InvalidArgumentException('protocols must contain only strings');
-            }
-            if ($protocol !== 'http' && $protocol !== 'https') {
-                throw new InvalidArgumentException('protocols may only contain "http" and "https"');
-            }
-            $normalized[$protocol] = \true;
-        }
-        return \array_keys($normalized);
+        \OCA\FullTextSearch_Elasticsearch\Vendor\trigger_deprecation('guzzlehttp/guzzle', '8.5', '%s() is deprecated and will be removed in 9.0.', __METHOD__);
+        return Protocols::normalize($protocols);
     }
 }
