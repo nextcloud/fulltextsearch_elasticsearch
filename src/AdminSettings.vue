@@ -6,7 +6,7 @@
 <template>
 	<NcSettingsSection
 		v-show="visible"
-		:name="t('fulltextsearch_elasticsearch', 'Elastic Search')">
+		:name="t('fulltextsearch_elasticsearch', 'Elasticsearch')">
 		<NcFormBox>
 			<NcTextField
 				v-model="config.elastic_host"
