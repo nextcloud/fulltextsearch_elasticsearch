@@ -13,7 +13,7 @@ OC.L10N.register(
     "Extension to the _Full text search_ app to communicate with ElasticSearch." : "ส่วนขยายของแอป _ค้นหาข้อความแบบเต็ม_ สำหรับสื่อสารกับ ElasticSearch",
     "Elastic Search" : "ElasticSearch",
     "Address of the Servlet" : "ที่อยู่ของ Servlet",
-    "Include your credential in case authentication is required." : "ใส่ข้อมูลรับรองของคุณหากต้องมีการยืนยันตัวตน",
+    "Include your credential in case authentication is required." : "ใส่ข้อมูลประจำตัวของคุณหากต้องมีการยืนยันตัวตน",
     "Index" : "ดัชนี",
     "Name of your index." : "ชื่อดัชนีของคุณ",
     "[Advanced] Analyzer tokenizer" : "[ขั้นสูง] ตัวตัดคำของตัววิเคราะห์",
